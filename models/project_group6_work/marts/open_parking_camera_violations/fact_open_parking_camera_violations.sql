@@ -1,76 +1,98 @@
--- Grain: one row per open parking or camera violation summons issued to a license plate.
--- Built from stg_open_camera_violations (already filtered to NYPD + deduped on summons_number).
---
--- KEY RULES (the dims MUST build their keys with the exact same expressions):
---   license_key        = MD5 hash of state | license_type
---   issuing_agency_key = MD5 hash of agency_name
---   precinct_key       = MD5 hash of precinct number (leading zeros stripped)
---   *_date_key         = 'YYYYMMDD', or '-1' if missing
---   violation_time_key = 2-digit hour '00'-'23', or '-1' if missing/unparseable
+-- Fact table: Open Parking & Camera Violations (NYPD)
+-- Grain: one row per open parking or camera violation summons (summons_number, controlled in staging model)
 
-WITH stg AS (
+-- Make sure you have access to staging and its grain
+WITH stg_violations AS (
     SELECT * FROM {{ ref('stg_open_camera_violations') }}
 ),
 
-prepped AS (
-    SELECT
-        *,
-
-        -- Normalize precinct: '019' -> '19'; blanks/0/non-numeric -> 'UNKNOWN'
-        COALESCE(
-            CAST(NULLIF(SAFE_CAST(police_precinct AS INT64), 0) AS STRING),
-            'UNKNOWN'
-        ) AS precinct_clean,
-
-        -- violation_time looks like '0915A', '09:15A', '1142P'
-        REGEXP_EXTRACT(UPPER(violation_time), r'^(\d{1,2}):?\d{2}\s*[AP]') AS vt_hour_raw,
-        REGEXP_EXTRACT(UPPER(violation_time), r'^\d{1,2}:?\d{2}\s*([AP])') AS vt_ampm
-    FROM stg
+-- All the dimensions in their own CTEs for easy reference
+dim_dates AS (
+    SELECT * FROM {{ ref('dim_dates') }}
 ),
 
-with_hour AS (
+dim_time AS (
+    SELECT * FROM {{ ref('dim_time') }}
+),
+
+dim_agency AS (
+    SELECT * FROM {{ ref('dim_agency') }}
+),
+
+dim_precinct AS (
+    SELECT * FROM {{ ref('dim_precinct') }}
+),
+
+dim_license_plate AS (
+    SELECT * FROM {{ ref('dim_license_plate') }}
+),
+
+-- Derive the natural keys needed to join to dim_time and dim_precinct
+-- (same parsing logic as those dimension models)
+stg_prepped AS (
     SELECT
         *,
+        SAFE_CAST(police_precinct AS INT64) AS precinct_num,
         CASE
-            WHEN SAFE_CAST(vt_hour_raw AS INT64) NOT BETWEEN 0 AND 12 THEN NULL
-            WHEN vt_ampm = 'A' AND SAFE_CAST(vt_hour_raw AS INT64) = 12 THEN 0
-            WHEN vt_ampm = 'P' AND SAFE_CAST(vt_hour_raw AS INT64) < 12
-                THEN SAFE_CAST(vt_hour_raw AS INT64) + 12
-            ELSE SAFE_CAST(vt_hour_raw AS INT64)
-        END AS violation_hour_24
-    FROM prepped
+            WHEN REGEXP_CONTAINS(violation_time, r'^(0[1-9]|1[0-2])[0-5][0-9][AP]$')
+            THEN MOD(SAFE_CAST(SUBSTR(violation_time, 1, 2) AS INT64), 12)
+                 + IF(RIGHT(violation_time, 1) = 'P', 12, 0)
+        END AS violation_hour
+    FROM stg_violations
+),
+
+-- Build initial CTE for fact table
+fact AS (
+
+    SELECT
+        -- Fact's own surrogate key, from the grain (this is deduped in staging)
+        {{ dbt_utils.generate_surrogate_key(['s.summons_number']) }} AS violation_key,
+        -- Degenerate dimensions (business identifiers)
+        s.summons_number,
+        s.plate,
+        -- Staging guarantees issue_date: a NULL key here is a bug
+        issue_d.date_key AS issue_date_key,
+        -- Many open summonses have no judgment yet -> unknown member
+        CASE WHEN s.judgment_entry_date IS NULL THEN '-1' ELSE judg_d.date_key END AS judgement_entry_date_key,
+        -- Unparseable violation times -> unknown member
+        CASE WHEN s.violation_hour IS NULL THEN '-1' ELSE t.time_key END AS violation_time_key,
+        -- Staging filters to NYPD, so agency always matches
+        ag.agency_key AS issuing_agency_key,
+        p.precinct_key,
+        lp.license_key,
+
+        -- Plus the data we're passing on right from staging -> fact table
+        s.type_of_violation,
+        s.violation_status,
+        s.fine_amount,
+        s.penalty_amount,
+        s.interest_amount,
+        s.reduction_amount,
+        s.payment_amount,
+        s.amount_due
+    FROM stg_prepped s
+
+    -- Left joins because you want all the rows from staging in the fact rep'd, with key information from dimensions
+    -- JOIN ON the items that make up the surrogate key in the dimension
+    LEFT JOIN dim_dates issue_d
+        ON CAST(s.issue_date AS DATE) = issue_d.full_date
+    LEFT JOIN dim_dates judg_d
+        ON CAST(s.judgment_entry_date AS DATE) = judg_d.full_date
+
+    LEFT JOIN dim_time t
+        ON s.violation_hour = t.hour
+
+    LEFT JOIN dim_agency ag
+        ON s.agency_name = ag.agency_name
+
+    -- IS NOT DISTINCT FROM so a NULL precinct matches the dim row
+    LEFT JOIN dim_precinct p
+        ON  s.borough      IS NOT DISTINCT FROM p.borough
+        AND s.precinct_num IS NOT DISTINCT FROM p.police_precinct
+
+    LEFT JOIN dim_license_plate lp
+        ON  s.state        IS NOT DISTINCT FROM lp.state
+        AND s.license_type IS NOT DISTINCT FROM lp.license_type
 )
 
-SELECT
-    -- Surrogate key
-    TO_HEX(MD5(summons_number))                                   AS violation_key,
-
-    -- Degenerate dimensions / measures
-    summons_number,
-    type_of_violation,
-    fine_amount,
-    penalty_amount,
-    interest_amount,
-    reduction_amount,
-    payment_amount,
-    amount_due,
-    violation_status,
-    plate,
-
-    -- Foreign keys
-    TO_HEX(MD5(CONCAT(
-        COALESCE(UPPER(state), 'UNKNOWN'), '|',
-        COALESCE(UPPER(license_type), 'UNKNOWN')
-    )))                                                           AS license_key,
-
-    TO_HEX(MD5(COALESCE(UPPER(agency_name), 'UNKNOWN')))          AS issuing_agency_key,
-
-    COALESCE(FORMAT_DATE('%Y%m%d', DATE(issue_date)), '-1')       AS issue_date_key,
-
-    COALESCE(LPAD(CAST(violation_hour_24 AS STRING), 2, '0'), '-1') AS violation_time_key,
-
-    TO_HEX(MD5(precinct_clean))                                   AS precinct_key,
-
-    COALESCE(FORMAT_DATE('%Y%m%d', DATE(judgment_entry_date)), '-1') AS judgement_entry_date_key
-
-FROM with_hour
+SELECT * FROM fact

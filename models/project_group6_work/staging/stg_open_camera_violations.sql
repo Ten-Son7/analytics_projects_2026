@@ -26,21 +26,21 @@ cleaned AS (
         -- Standardize borough names
         CASE
             WHEN UPPER(TRIM(county))
-                IN ('MANHATTAN', 'NEW YORK COUNTY')
+                IN ('MANHATTAN', 'NY')
                 THEN 'Manhattan'
             WHEN UPPER(TRIM(county))
-                IN ('BRONX', 'THE BRONX')
+                IN ('BRONX', 'THE BRONX', 'BX')
                 THEN 'Bronx'
             WHEN UPPER(TRIM(county))
-                IN ('BROOKLYN', 'KINGS COUNTY')
+                IN ('BROOKLYN', 'KINGS COUNTY', 'BK', 'K')
                 THEN 'Brooklyn'
             WHEN UPPER(TRIM(county))
-                IN ('QUEENS', 'QUEEN', 'QUEENS COUNTY')
+                IN ('QUEENS', 'QUEEN', 'QUEENS COUNTY', 'Q', 'QN', 'QNS')
                 THEN 'Queens'
             WHEN UPPER(TRIM(county))
-                IN ('STATEN ISLAND', 'RICHMOND COUNTY')
+                IN ('STATEN ISLAND', 'RICHMOND COUNTY', 'ST')
                 THEN 'Staten Island'
-            ELSE 'UNKNOWN or CITYWIDE'
+            ELSE 'Unknown'
         END AS borough,
 
         --amounts
