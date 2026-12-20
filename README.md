@@ -1,7 +1,7 @@
 # Complaints vs. Enforcement: NYC 311 Parking & Traffic Complaints vs. Open Parking and Camera Violations
 
-**CIS 9440 – Data Warehousing & Analytics (Group 6)**
-Tenzin Sonam · William Guevara Tabora · Yonglin Mei · Kevin Ochoa
+**CIS 9440 – Data Warehousing & Analytics**
+Group project, authored by Tenzin Sonam and teammates
 
 An end-to-end ELT pipeline and Kimball-style dimensional warehouse that tests whether NYC 311 complaint volume for parking and traffic issues lines up with actual open parking and camera violations across precincts and boroughs.
 
@@ -228,14 +228,9 @@ This project reinforced how ELT, dbt, and the Kimball method fit together in pra
 
 ## Team
 
-| Name | Role |
-|---|---|
-| Tenzin Sonam | NYC 311 diagrams, dimensional modeling, dbt, analysis |
-| William Guevara Tabora | Open Parking diagrams, dbt, BigQuery, GitHub |
-| Yonglin Mei | NYC 311 diagrams, dimensional modeling, dbt, analysis |
-| Kevin Ochoa | Open Parking diagrams, dimensional modeling, dbt, analysis |
+This was a four-person group project (CIS 9440, Group 6). Work was split across the team: the NYC 311 and Open Parking dimensional diagrams were built in pairs, and the fact and conformed dbt tables were divided among all members.
 
-*Roles are based on the meeting log. Edit to reflect actual contributions.*
+**Tenzin Sonam**: NYC 311 diagrams, dimensional modeling, dbt, analysis
 
 ---
 
